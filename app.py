@@ -113,13 +113,17 @@ with st.sidebar:
 def get_database_connection(uri: str):
     return SQLDatabase.from_uri(uri, sample_rows_in_table_info=2)
 
+@st.cache_data(show_spinner=False)
+def get_cached_table_info(_database):
+    return _database.get_table_info()
+
 try:
     db = get_database_connection(db_uri)
     tables = db.get_usable_table_names()
     with st.sidebar:
         st.success(f"Connected! Tables: {', '.join(tables)}")
         with st.expander("🔍 View Table Schemas"):
-            st.text(db.get_table_info())
+            st.text(get_cached_table_info(db))
 except Exception as e:
     st.error(f"Failed to connect to database: {e}")
     db = None
@@ -151,10 +155,8 @@ SQL Query:
 
 prompt_sql = ChatPromptTemplate.from_template(TEMPLATE_SQL)
 
-TEMPLATE_RESPONSE = """Based on the table schema, user question, SQL query generated, and SQL result fetched from database, answer the user question in clean, concise natural language.
-
-Table Schema:
-{schema}
+TEMPLATE_RESPONSE = """Based on the user question, generated SQL query, and query results, answer the user question in clean, concise natural language.
+If there are multiple rows, summarize the totals or key records clearly.
 
 User Question: {question}
 SQL Query: {query}
@@ -211,7 +213,7 @@ if user_query:
                 )
 
                 if approach == "LCEL Chain (Prompt to SQL)":
-                    schema = db.get_table_info()
+                    schema = get_cached_table_info(db)
                     sql_chain = (
                         prompt_sql
                         | llm.bind(stop=["\nSQLResult:"])
@@ -223,40 +225,37 @@ if user_query:
                     st.markdown("**Generated SQL Query:**")
                     st.code(clean_sql, language="sql")
 
-                    # Execute query
-                    try:
-                        db_result = db.run(clean_sql)
-                    except Exception as sql_err:
-                        db_result = f"Error executing SQL: {sql_err}"
-
-                    # Natural language explanation chain
-                    synthesizer_chain = prompt_response | llm | StrOutputParser()
-                    final_answer = synthesizer_chain.invoke({
-                        "schema": schema,
-                        "question": user_query,
-                        "query": clean_sql,
-                        "result": str(db_result)
-                    })
-
-                    st.markdown(final_answer)
-
-                    # Format result into DataFrame with real column headers
+                    # Execute query and prepare preview
                     df_preview = None
+                    db_result = ""
                     try:
                         df_preview = pd.read_sql_query(clean_sql, db._engine)
-                        if not df_preview.empty:
-                            with st.expander("📊 Database Records"):
-                                st.dataframe(df_preview)
-                    except Exception:
+                        total_rows = len(df_preview)
+                        if total_rows > 10:
+                            synth_result = f"Total records: {total_rows}. First 10 records:\n{df_preview.head(10).to_string(index=False)}"
+                        else:
+                            synth_result = df_preview.to_string(index=False)
+                    except Exception as sql_err:
                         try:
-                            import ast
-                            parsed_eval = ast.literal_eval(db_result) if isinstance(db_result, str) else db_result
-                            if isinstance(parsed_eval, list) and len(parsed_eval) > 0:
-                                df_preview = pd.DataFrame(parsed_eval)
-                                with st.expander("📊 Database Records"):
-                                    st.dataframe(df_preview)
-                        except Exception:
-                            pass
+                            db_result = db.run(clean_sql)
+                            synth_result = str(db_result)[:1000]
+                        except Exception as e:
+                            synth_result = f"Error executing SQL: {e}"
+
+                    # Natural language explanation chain with real-time streaming
+                    synthesizer_chain = prompt_response | llm | StrOutputParser()
+                    final_answer = st.write_stream(
+                        synthesizer_chain.stream({
+                            "question": user_query,
+                            "query": clean_sql,
+                            "result": synth_result
+                        })
+                    )
+
+                    # Display full tabular database records in expander
+                    if df_preview is not None and not df_preview.empty:
+                        with st.expander("📊 Database Records"):
+                            st.dataframe(df_preview)
 
                     st.session_state.messages.append({
                         "role": "assistant",
