@@ -95,6 +95,12 @@ with st.sidebar:
         index=0,
         help="LCEL Chain translates to SQL directly. Agentic approach uses LangChain SQL toolkit to validate schemas and execute iteratively."
     )
+    
+    fast_mode = st.toggle(
+        "⚡ Fast Mode (Instant SQL + Data)",
+        value=True,
+        help="Skips the secondary LLM summary to deliver SQL and database records in ~2 seconds."
+    )
 
     st.markdown("---")
     st.header("💡 Sample Questions")
@@ -112,6 +118,14 @@ with st.sidebar:
 @st.cache_resource
 def get_database_connection(uri: str):
     return SQLDatabase.from_uri(uri, sample_rows_in_table_info=2)
+
+@st.cache_resource
+def get_llm(model: str, key: str, temp: float):
+    return ChatGoogleGenerativeAI(
+        model=model,
+        google_api_key=key,
+        temperature=temp
+    )
 
 @st.cache_data(show_spinner=False)
 def get_cached_table_info(_database):
@@ -204,15 +218,11 @@ if user_query:
         st.markdown(user_query)
 
     with st.chat_message("assistant"):
-        with st.spinner("Processing question..."):
-            try:
-                llm = ChatGoogleGenerativeAI(
-                    model=model_name,
-                    google_api_key=api_key,
-                    temperature=temperature
-                )
+        try:
+            llm = get_llm(model_name, api_key, temperature)
 
-                if approach == "LCEL Chain (Prompt to SQL)":
+            if approach == "LCEL Chain (Prompt to SQL)":
+                with st.spinner("Translating question to SQL..."):
                     schema = get_cached_table_info(db)
                     sql_chain = (
                         prompt_sql
@@ -222,68 +232,75 @@ if user_query:
                     raw_sql = sql_chain.invoke({"schema": schema, "question": user_query})
                     clean_sql = extract_sql_query(raw_sql)
 
-                    st.markdown("**Generated SQL Query:**")
-                    st.code(clean_sql, language="sql")
+                st.markdown("**🛠️ Generated SQL Query:**")
+                st.code(clean_sql, language="sql")
 
-                    # Execute query and prepare preview
-                    df_preview = None
-                    db_result = ""
+                # Execute query and prepare preview
+                df_preview = None
+                db_result = ""
+                try:
+                    df_preview = pd.read_sql_query(clean_sql, db._engine)
+                    total_rows = len(df_preview)
+                    if total_rows > 10:
+                        synth_result = f"Total records: {total_rows}. First 10 records:\n{df_preview.head(10).to_string(index=False)}"
+                    else:
+                        synth_result = df_preview.to_string(index=False)
+                except Exception as sql_err:
                     try:
-                        df_preview = pd.read_sql_query(clean_sql, db._engine)
-                        total_rows = len(df_preview)
-                        if total_rows > 10:
-                            synth_result = f"Total records: {total_rows}. First 10 records:\n{df_preview.head(10).to_string(index=False)}"
-                        else:
-                            synth_result = df_preview.to_string(index=False)
-                    except Exception as sql_err:
-                        try:
-                            db_result = db.run(clean_sql)
-                            synth_result = str(db_result)[:1000]
-                        except Exception as e:
-                            synth_result = f"Error executing SQL: {e}"
+                        db_result = db.run(clean_sql)
+                        synth_result = str(db_result)[:1000]
+                    except Exception as e:
+                        synth_result = f"Error executing SQL: {e}"
 
-                    # Natural language explanation chain with real-time streaming
-                    synthesizer_chain = prompt_response | llm | StrOutputParser()
-                    final_answer = st.write_stream(
-                        synthesizer_chain.stream({
-                            "question": user_query,
-                            "query": clean_sql,
-                            "result": synth_result
-                        })
-                    )
+                # Display full tabular database records immediately
+                if df_preview is not None and not df_preview.empty:
+                    with st.expander(f"📊 Database Records ({len(df_preview)} rows)", expanded=True):
+                        st.dataframe(df_preview)
 
-                    # Display full tabular database records in expander
-                    if df_preview is not None and not df_preview.empty:
-                        with st.expander("📊 Database Records"):
-                            st.dataframe(df_preview)
-
-                    st.session_state.messages.append({
-                        "role": "assistant",
-                        "content": final_answer,
-                        "sql": clean_sql,
-                        "data": df_preview
-                    })
-
+                if fast_mode:
+                    if df_preview is not None:
+                        final_answer = f"Found **{len(df_preview)}** matching record(s) in the database."
+                    else:
+                        final_answer = f"Query executed: `{db_result}`"
+                    st.markdown(f"💡 {final_answer}")
                 else:
-                    # Agentic Approach using LangChain SQL Toolkit
-                    from langchain_community.agent_toolkits.sql.base import create_sql_agent
-                    from langchain_community.agent_toolkits.sql.toolkit import SQLDatabaseToolkit
+                    with st.spinner("Synthesizing explanation..."):
+                        synthesizer_chain = prompt_response | llm | StrOutputParser()
+                        final_answer = st.write_stream(
+                            synthesizer_chain.stream({
+                                "question": user_query,
+                                "query": clean_sql,
+                                "result": synth_result
+                            })
+                        )
 
-                    toolkit = SQLDatabaseToolkit(db=db, llm=llm)
-                    agent_executor = create_sql_agent(
-                        llm=llm,
-                        toolkit=toolkit,
-                        verbose=True,
-                        handle_parsing_errors=True
-                    )
-                    agent_result = agent_executor.invoke({"input": user_query})
-                    agent_response = agent_result.get("output", "") if isinstance(agent_result, dict) else str(agent_result)
-                    st.markdown(agent_response)
+                st.session_state.messages.append({
+                    "role": "assistant",
+                    "content": final_answer,
+                    "sql": clean_sql,
+                    "data": df_preview.head(50) if df_preview is not None else None
+                })
 
-                    st.session_state.messages.append({
-                        "role": "assistant",
-                        "content": agent_response
-                    })
+            else:
+                # Agentic Approach using LangChain SQL Toolkit
+                from langchain_community.agent_toolkits.sql.base import create_sql_agent
+                from langchain_community.agent_toolkits.sql.toolkit import SQLDatabaseToolkit
 
-            except Exception as e:
-                st.error(f"An error occurred: {e}")
+                toolkit = SQLDatabaseToolkit(db=db, llm=llm)
+                agent_executor = create_sql_agent(
+                    llm=llm,
+                    toolkit=toolkit,
+                    verbose=True,
+                    handle_parsing_errors=True
+                )
+                agent_result = agent_executor.invoke({"input": user_query})
+                agent_response = agent_result.get("output", "") if isinstance(agent_result, dict) else str(agent_result)
+                st.markdown(agent_response)
+
+                st.session_state.messages.append({
+                    "role": "assistant",
+                    "content": agent_response
+                })
+
+        except Exception as e:
+            st.error(f"An error occurred: {e}")
