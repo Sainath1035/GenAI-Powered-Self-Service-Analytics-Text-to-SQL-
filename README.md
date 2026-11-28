@@ -2,7 +2,7 @@
 
 [![Python](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/)
 [![LangChain](https://img.shields.io/badge/LangChain-v0.2-green.svg)](https://www.langchain.com/)
-[![Google Gemini](https://img.shields.io/badge/LLM-Google%20Gemini%202.0%20Flash-orange.svg)](https://aistudio.google.com/)
+[![Google Gemini](https://img.shields.io/badge/LLM-Google%20Gemini%203.8%20Flash-orange.svg)](https://aistudio.google.com/)
 [![Streamlit](https://img.shields.io/badge/UI-Streamlit-red.svg)](https://streamlit.io/)
 [![Database](https://img.shields.io/badge/Database-MySQL%20%7C%20SQLite-yellow.svg)](https://www.mysql.com/)
 [![Evaluation](https://img.shields.io/badge/Eval-RAGAS-purple.svg)](https://docs.ragas.io/)
@@ -115,7 +115,7 @@ Text-to-SQL-Chatbot/
 ## 🛠️ Tech Stack
 | Component | Technologies Used |
 | :--- | :--- |
-| **LLM Provider** | Google Gemini (`gemini-2.0-flash`, `gemini-1.5-pro`) |
+| **LLM Provider** | Google Gemini (`gemini-3.8-flash`, `gemini-2.5-flash`, `gemini-1.5-pro`) |
 | **Orchestration** | LangChain Core, LangChain Community, LangGraph |
 | **User Interface** | Streamlit |
 | **Databases** | MySQL 8.0, SQLite 3, SQLAlchemy |
@@ -132,8 +132,8 @@ Text-to-SQL-Chatbot/
 
 ### 2. Clone & Setup Virtual Environment
 ```bash
-git clone https://github.com/YOUR_USERNAME/Text-to-SQL-Chatbot.git
-cd Text-to-SQL-Chatbot
+git clone https://github.com/Sainath1035/GenAI-Powered-Self-Service-Analytics-Text-to-SQL-.git
+cd GenAI-Powered-Self-Service-Analytics-Text-to-SQL-
 
 # Create and activate virtual environment
 python -m venv venv

@@ -58,7 +58,7 @@ with st.sidebar:
     
     model_name = st.selectbox(
         "Gemini Model",
-        options=["gemini-2.0-flash", "gemini-1.5-pro", "gemini-1.5-flash"],
+        options=["gemini-3.8-flash", "gemini-2.5-flash", "gemini-2.5-pro", "gemini-1.5-flash", "gemini-1.5-pro"],
         index=0
     )
     
@@ -85,7 +85,9 @@ with st.sidebar:
         mysql_user = st.text_input("Username", value=os.getenv("MYSQL_USER", "root"))
         mysql_pass = st.text_input("Password", value=os.getenv("MYSQL_PASSWORD", ""), type="password")
         mysql_db = st.text_input("Database Name", value=os.getenv("MYSQL_DATABASE", "regional_sales_data"))
-        db_uri = f"mysql+pymysql://{mysql_user}:{mysql_pass}@{mysql_host}:{mysql_port}/{mysql_db}"
+        import urllib.parse
+        encoded_pass = urllib.parse.quote_plus(mysql_pass)
+        db_uri = f"mysql+pymysql://{mysql_user}:{encoded_pass}@{mysql_host}:{mysql_port}/{mysql_db}"
 
     approach = st.selectbox(
         "Execution Mode",
@@ -179,8 +181,9 @@ for msg in st.session_state.messages:
 
 # Chat input
 user_query = st.chat_input("Ask a question about the regional sales data...")
-if selected_sample and not user_query:
+if selected_sample and st.session_state.get("last_selected_sample") != selected_sample:
     user_query = selected_sample
+    st.session_state["last_selected_sample"] = selected_sample
 
 if user_query:
     if not api_key:
@@ -237,17 +240,23 @@ if user_query:
 
                     st.markdown(final_answer)
 
-                    # Try to format result into DataFrame if tabular
+                    # Format result into DataFrame with real column headers
                     df_preview = None
                     try:
-                        import ast
-                        parsed_eval = ast.literal_eval(db_result) if isinstance(db_result, str) else db_result
-                        if isinstance(parsed_eval, list) and len(parsed_eval) > 0:
-                            df_preview = pd.DataFrame(parsed_eval)
+                        df_preview = pd.read_sql_query(clean_sql, db._engine)
+                        if not df_preview.empty:
                             with st.expander("📊 Database Records"):
                                 st.dataframe(df_preview)
                     except Exception:
-                        pass
+                        try:
+                            import ast
+                            parsed_eval = ast.literal_eval(db_result) if isinstance(db_result, str) else db_result
+                            if isinstance(parsed_eval, list) and len(parsed_eval) > 0:
+                                df_preview = pd.DataFrame(parsed_eval)
+                                with st.expander("📊 Database Records"):
+                                    st.dataframe(df_preview)
+                        except Exception:
+                            pass
 
                     st.session_state.messages.append({
                         "role": "assistant",
@@ -268,7 +277,8 @@ if user_query:
                         verbose=True,
                         handle_parsing_errors=True
                     )
-                    agent_response = agent_executor.run(user_query)
+                    agent_result = agent_executor.invoke({"input": user_query})
+                    agent_response = agent_result.get("output", "") if isinstance(agent_result, dict) else str(agent_result)
                     st.markdown(agent_response)
 
                     st.session_state.messages.append({
