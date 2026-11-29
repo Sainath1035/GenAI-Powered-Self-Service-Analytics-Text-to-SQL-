@@ -58,7 +58,7 @@ with st.sidebar:
     
     model_name = st.selectbox(
         "Gemini Model",
-        options=["gemini-3.8-flash", "gemini-2.5-flash", "gemini-2.5-pro", "gemini-1.5-flash", "gemini-1.5-pro"],
+        options=["gemini-1.5-flash", "gemini-2.5-flash", "gemini-3.8-flash", "gemini-1.5-pro"],
         index=0
     )
     
@@ -117,14 +117,22 @@ with st.sidebar:
 # Initialize Database connection
 @st.cache_resource
 def get_database_connection(uri: str):
-    return SQLDatabase.from_uri(uri, sample_rows_in_table_info=2)
+    if uri.startswith("sqlite"):
+        return SQLDatabase.from_uri(
+            uri,
+            sample_rows_in_table_info=1,
+            engine_args={"connect_args": {"check_same_thread": False}}
+        )
+    return SQLDatabase.from_uri(uri, sample_rows_in_table_info=1)
 
 @st.cache_resource
 def get_llm(model: str, key: str, temp: float):
     return ChatGoogleGenerativeAI(
         model=model,
         google_api_key=key,
-        temperature=temp
+        temperature=temp,
+        max_retries=2,
+        timeout=20
     )
 
 @st.cache_data(show_spinner=False)
