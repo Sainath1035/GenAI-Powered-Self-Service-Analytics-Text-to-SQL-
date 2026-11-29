@@ -227,7 +227,11 @@ if user_query:
 
     with st.chat_message("assistant"):
         try:
-            llm = get_llm(model_name, api_key, temperature)
+            import time
+            primary_llm = get_llm(model_name, api_key, temperature)
+            backup_model = "gemini-3.8-pro" if model_name == "gemini-3.8-flash" else "gemini-3.8-flash"
+            backup_llm = get_llm(backup_model, api_key, temperature)
+            llm = primary_llm.with_fallbacks([backup_llm])
 
             if approach == "LCEL Chain (Prompt to SQL)":
                 with st.spinner("Translating question to SQL..."):
@@ -237,8 +241,24 @@ if user_query:
                         | llm.bind(stop=["\nSQLResult:"])
                         | StrOutputParser()
                     )
-                    raw_sql = sql_chain.invoke({"schema": schema, "question": user_query})
-                    clean_sql = extract_sql_query(raw_sql)
+                    
+                    # Resilient retry for temporary 503 server demand spikes
+                    clean_sql = None
+                    last_invoke_err = None
+                    for attempt in range(3):
+                        try:
+                            raw_sql = sql_chain.invoke({"schema": schema, "question": user_query})
+                            clean_sql = extract_sql_query(raw_sql)
+                            break
+                        except Exception as invoke_err:
+                            last_invoke_err = invoke_err
+                            if "503" in str(invoke_err) or "high demand" in str(invoke_err).lower():
+                                time.sleep(2 * (attempt + 1))
+                            else:
+                                raise invoke_err
+                    
+                    if not clean_sql:
+                        raise last_invoke_err
 
                 st.markdown("**🛠️ Generated SQL Query:**")
                 st.code(clean_sql, language="sql")
