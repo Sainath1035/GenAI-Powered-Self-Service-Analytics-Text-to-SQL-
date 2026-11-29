@@ -58,7 +58,7 @@ with st.sidebar:
     
     model_name = st.selectbox(
         "Gemini Model",
-        options=["gemini-3.8-flash", "gemini-2.5-flash", "gemini-2.5-pro"],
+        options=["gemini-2.5-flash", "gemini-3.8-flash", "gemini-2.5-pro"],
         index=0
     )
     
@@ -227,7 +227,10 @@ if user_query:
 
     with st.chat_message("assistant"):
         try:
-            llm = get_llm(model_name, api_key, temperature)
+            primary_llm = get_llm(model_name, api_key, temperature)
+            fallback_model = "gemini-3.8-flash" if model_name == "gemini-2.5-flash" else "gemini-2.5-flash"
+            fallback_llm = get_llm(fallback_model, api_key, temperature)
+            llm = primary_llm.with_fallbacks([fallback_llm])
 
             if approach == "LCEL Chain (Prompt to SQL)":
                 with st.spinner("Translating question to SQL..."):
