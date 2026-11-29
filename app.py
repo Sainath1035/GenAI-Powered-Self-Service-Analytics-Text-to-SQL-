@@ -58,7 +58,7 @@ with st.sidebar:
     
     model_name = st.selectbox(
         "Gemini Model",
-        options=["gemini-2.5-flash", "gemini-3.8-flash", "gemini-2.5-pro"],
+        options=["gemini-3.8-flash", "gemini-3.8-pro"],
         index=0
     )
     
@@ -227,10 +227,7 @@ if user_query:
 
     with st.chat_message("assistant"):
         try:
-            primary_llm = get_llm(model_name, api_key, temperature)
-            fallback_model = "gemini-3.8-flash" if model_name == "gemini-2.5-flash" else "gemini-2.5-flash"
-            fallback_llm = get_llm(fallback_model, api_key, temperature)
-            llm = primary_llm.with_fallbacks([fallback_llm])
+            llm = get_llm(model_name, api_key, temperature)
 
             if approach == "LCEL Chain (Prompt to SQL)":
                 with st.spinner("Translating question to SQL..."):
@@ -314,4 +311,8 @@ if user_query:
                 })
 
         except Exception as e:
-            st.error(f"An error occurred: {e}")
+            err_str = str(e)
+            if "503" in err_str or "high demand" in err_str.lower():
+                st.warning("⚠️ Google's Gemini servers are momentarily experiencing a high-traffic spike. Please retry your query in a few moments.")
+            else:
+                st.error(f"An error occurred: {e}")
